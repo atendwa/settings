@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Atendwa\Settings\Filament\Resources;
 
+use Filament\Schemas\Schema;
 use Atendwa\Filakit\Concerns\CustomizesFilamentResource;
 use Atendwa\Filakit\Resource;
 use Atendwa\Settings\Filament\Resources\SettingResource\Pages\EditSetting;
@@ -12,7 +13,6 @@ use Atendwa\Settings\Filament\Resources\SettingResource\Pages\ViewSetting;
 use Atendwa\Settings\Models\Setting;
 use Filament\Clusters\Cluster;
 use Filament\Forms\Components\Toggle;
-use Filament\Forms\Form;
 use Filament\Resources\Pages\PageRegistration;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
@@ -89,14 +89,14 @@ class SettingResource extends Resource
     /**
      * @throws Throwable
      */
-    public static function form(Form $form): Form
+    public static function form(Schema $schema): Schema
     {
-        return $form->schema([
+        return $schema->components([
             textInput('group')->headline()->visibleOn('view'),
             textInput('key')->visibleOn('view'),
             textInput('name')->headline()->visibleOn('view'),
             textInput('type')->headline()->visibleOn('view'),
-            Setting::getInput($form),
+            Setting::getInput($schema),
             Toggle::make('is_encrypted')->required(),
         ]);
     }

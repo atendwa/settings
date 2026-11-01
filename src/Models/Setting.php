@@ -4,16 +4,16 @@ declare(strict_types=1);
 
 namespace Atendwa\Settings\Models;
 
+use Filament\Schemas\Schema;
 use Atendwa\Settings\Events\SettingCreated;
 use Atendwa\Settings\Events\SettingUpdated;
 use Filament\Forms\Components\ColorPicker;
-use Filament\Forms\Components\Component;
+use Filament\Schemas\Components\Component;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\TagsInput;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\TimePicker;
 use Filament\Forms\Components\Toggle;
-use Filament\Forms\Form;
 use Filament\Tables\Columns\TextColumn;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
@@ -73,9 +73,9 @@ class Setting extends Model
     /**
      * @throws Throwable
      */
-    public static function getInput(Form $form): Component
+    public static function getInput(Schema $schema): \Filament\Schemas\Components\Component
     {
-        $model = $form->getModelInstance();
+        $model = $schema->getModelInstance();
 
         throw_if(! $model instanceof Setting, 'Model is not an instance of Setting');
 
