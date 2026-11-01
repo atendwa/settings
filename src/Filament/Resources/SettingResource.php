@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Atendwa\Settings\Filament\Resources;
 
-use Filament\Schemas\Schema;
 use Atendwa\Filakit\Concerns\CustomizesFilamentResource;
 use Atendwa\Filakit\Resource;
 use Atendwa\Settings\Filament\Resources\SettingResource\Pages\EditSetting;
@@ -14,6 +13,7 @@ use Atendwa\Settings\Models\Setting;
 use Filament\Clusters\Cluster;
 use Filament\Forms\Components\Toggle;
 use Filament\Resources\Pages\PageRegistration;
+use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;

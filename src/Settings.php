@@ -102,7 +102,7 @@ class Settings
         ];
 
         $rules = match ($creating) {
-            true => array_merge($rules, ['array' => ['required', new JsonObjectOrArray()]]),
+            true => array_merge($rules, ['array' => ['required', new JsonObjectOrArray]]),
             false => array_merge($rules, ['array' => ['required', 'array']]),
         };
 

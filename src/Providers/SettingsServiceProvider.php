@@ -21,7 +21,7 @@ class SettingsServiceProvider extends ServiceProvider
     {
         $this->mergeConfigFrom(__DIR__ . '/../../config/settings.php', 'settings');
 
-        $this->app->singleton('atendwa-settings', fn (): Settings => new Settings());
+        $this->app->singleton('atendwa-settings', fn (): Settings => new Settings);
 
         Gate::policy(Setting::class, SettingPolicy::class);
     }
