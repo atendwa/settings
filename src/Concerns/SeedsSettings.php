@@ -20,10 +20,7 @@ trait SeedsSettings
             }
 
             $encryptedValue = $setting['encrypted_value'] ?? null;
-
-            if (filled($encryptedValue)) {
-                $encryptedValue = encrypt($encryptedValue);
-            }
+            $encryptedValue = filled($encryptedValue) ? encrypt($encryptedValue) : null;
 
             return [
                 'key' => asString($setting['group']) . ':' . asString($setting['name']),
