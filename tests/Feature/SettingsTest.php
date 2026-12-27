@@ -9,6 +9,7 @@ use Atendwa\Settings\Exceptions\InvalidSettingKey;
 use Atendwa\Settings\Exceptions\SettingNotFound;
 use Atendwa\Settings\Facades\Settings;
 use Atendwa\Settings\Models\Setting;
+use Atendwa\Settings\Support\SettingRows;
 use Atendwa\Settings\Tests\Fixtures\Greeter;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -122,7 +123,7 @@ it('gives the default for a secret of another key, which can then be replaced', 
 it('asks the database once, and not at all when the cache has it', function (): void {
     Settings::define('shop:name', 'Canteen');
     setting('shop:name');
-    Settings::forgetRows();
+    resolve(SettingRows::class)->forget();
     DB::enableQueryLog();
 
     expect([setting('shop:name'), setting('shop:other')])->toBe(['Canteen', null])->and(DB::getQueryLog())->toBe([]);

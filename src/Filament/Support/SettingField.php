@@ -50,6 +50,11 @@ final class SettingField
             : $state;
     }
 
+    public static function isLeftEmpty(Setting $setting, mixed $state): bool
+    {
+        return $setting->is_encrypted && blank($state);
+    }
+
     private static function field(Setting $setting): Field
     {
         return match ($setting->type) {

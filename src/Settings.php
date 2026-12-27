@@ -4,40 +4,35 @@ declare(strict_types=1);
 
 namespace Atendwa\Settings;
 
+use Atendwa\Settings\Concerns\ReadsTypedValues;
 use Atendwa\Settings\Enums\SettingType;
 use Atendwa\Settings\Exceptions\InvalidSettingKey;
 use Atendwa\Settings\Exceptions\SettingNotFound;
 use Atendwa\Settings\Models\Setting;
-use Illuminate\Cache\CacheManager;
-use Illuminate\Contracts\Cache\Repository;
-use Illuminate\Contracts\Container\BindingResolutionException;
-use Illuminate\Contracts\Container\Container;
-use Illuminate\Database\Connection;
-use Illuminate\Database\DatabaseManager;
+use Atendwa\Settings\Support\SettingRows;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use JsonException;
-use Throwable;
 
-final class Settings
+final readonly class Settings
 {
-    /**
-     * @var array<string, array{type: string, value: string|null, encrypted_value: string|null}>|null
-     */
-    private ?array $rows = null;
+    use ReadsTypedValues;
 
-    public function __construct(private readonly DatabaseManager $database, private readonly Container $container) {}
+    public function __construct(private SettingRows $rows) {}
 
     public function get(string $key, mixed $default = null): mixed
     {
-        $row = $this->rows()[$key] ?? null;
+        $row = $this->rows->all()[$key] ?? null;
 
-        return $row === null ? $default : rescue(fn (): mixed => $this->type($row['type'])->decode($row['value'], $row['encrypted_value'])) ?? $default;
+        return $row === null ? $default : rescue(
+            fn (): mixed => (SettingType::tryFrom($row['type']) ?? SettingType::String)->decode($row['value'], $row['encrypted_value'])
+        ) ?? $default;
     }
 
     public function has(string $key): bool
     {
-        return array_key_exists($key, $this->rows());
+        return array_key_exists($key, $this->rows->all());
     }
 
     /**
@@ -45,7 +40,7 @@ final class Settings
      */
     public function group(string $group): array
     {
-        return collect(array_keys($this->rows()))
+        return collect(array_keys($this->rows->all()))
             ->filter(fn (string $key): bool => str_starts_with($key, $group . ':'))
             ->mapWithKeys(fn (string $key): array => [Str::after($key, ':') => $this->get($key)])
             ->all();
@@ -70,14 +65,17 @@ final class Settings
     {
         throw_if(preg_match('/^[^:\s]+:[^:\s]+$/', $key) !== 1, InvalidSettingKey::for($key));
 
-        $setting = Setting::query()->firstWhere('key', $key);
+        $type ??= $value === null ? null : SettingType::of($value);
+        $setting = $this->query()->firstWhere('key', $key);
 
         if ($setting instanceof Setting) {
-            return $setting;
+            return $setting->follow($type, $description);
         }
 
-        $setting = new Setting([
-            'type' => $type ?? SettingType::of($value),
+        $setting = $this->query()->newModelInstance();
+
+        $setting->forceFill([
+            'type' => $type ?? SettingType::String,
             'group' => Str::before($key, ':'),
             'name' => Str::after($key, ':'),
             'description' => $description,
@@ -86,6 +84,20 @@ final class Settings
         ]);
 
         return $setting->put($value);
+    }
+
+    /**
+     * @param  array<string, mixed>  $values
+     *
+     * @throws InvalidSettingKey
+     * @throws JsonException
+     * @throws ValidationException
+     */
+    public function defineGroup(string $group, array $values, bool $encrypted = false): void
+    {
+        foreach ($values as $name => $value) {
+            $this->define("{$group}:{$name}", $value, encrypted: $encrypted);
+        }
     }
 
     /**
@@ -98,14 +110,17 @@ final class Settings
 
     public function flush(): void
     {
-        $this->forgetRows();
-
-        $this->connection()->afterCommit(fn (): mixed => rescue(fn (): bool => $this->cache()->forget($this->cacheKey())));
+        $this->rows->forgetEverywhere();
     }
 
-    public function forgetRows(): void
+    /**
+     * @return Builder<Setting>
+     */
+    public function query(): Builder
     {
-        $this->rows = null;
+        $model = config('settings.model');
+
+        return is_string($model) && is_subclass_of($model, Setting::class) ? $model::query() : Setting::query();
     }
 
     /**
@@ -113,105 +128,8 @@ final class Settings
      */
     private function find(string $key): Setting
     {
-        $setting = Setting::query()->firstWhere('key', $key);
+        $setting = $this->query()->firstWhere('key', $key);
 
         return $setting instanceof Setting ? $setting : throw SettingNotFound::for($key);
-    }
-
-    /**
-     * @return array<string, array{type: string, value: string|null, encrypted_value: string|null}>
-     */
-    private function rows(): array
-    {
-        return $this->rows ??= rescue($this->load(...)) ?? [];
-    }
-
-    /**
-     * @return array<string, array{type: string, value: string|null, encrypted_value: string|null}>|null
-     */
-    private function load(): ?array
-    {
-        $seconds = config()->integer('settings.cache.seconds');
-
-        if ($seconds < 1 || $this->connection()->transactionLevel() > 0) {
-            return $this->fetch();
-        }
-
-        try {
-            $cached = $this->cache()->get($this->cacheKey());
-        } catch (Throwable) {
-            return $this->fetch();
-        }
-
-        if (is_array($cached)) {
-            /** @var array<string, array{type: string, value: string|null, encrypted_value: string|null}> $cached */
-            return $cached;
-        }
-
-        $rows = $this->fetch();
-
-        when($rows !== null, fn (): mixed => rescue(fn (): bool => $this->cache()->put($this->cacheKey(), $rows, $seconds)));
-
-        return $rows;
-    }
-
-    /**
-     * @return array<string, array{type: string, value: string|null, encrypted_value: string|null}>|null
-     */
-    private function fetch(): ?array
-    {
-        $connection = $this->connection();
-        $table = $this->table();
-
-        if (! $connection->getSchemaBuilder()->hasTable($table)) {
-            return null;
-        }
-
-        $rows = [];
-
-        foreach ($connection->table($table)->get() as $row) {
-            $rows[$this->text($row->key) ?? ''] = [
-                'type' => $this->text($row->type ?? null) ?? SettingType::String->value,
-                'value' => $this->text($row->value),
-                'encrypted_value' => $this->text($row->encrypted_value),
-            ];
-        }
-
-        return $rows;
-    }
-
-    private function text(mixed $value): ?string
-    {
-        return is_scalar($value) ? (string) $value : null;
-    }
-
-    private function type(string $type): SettingType
-    {
-        return SettingType::tryFrom($type) ?? SettingType::String;
-    }
-
-    private function connection(): Connection
-    {
-        return $this->database->connection();
-    }
-
-    /**
-     * @throws BindingResolutionException
-     */
-    private function cache(): Repository
-    {
-        $store = config('settings.cache.store');
-
-        return $this->container->make(CacheManager::class)->store(is_string($store) ? $store : null);
-    }
-
-    private function cacheKey(): string
-    {
-        return implode(':', ['atendwa-settings', $this->connection()->getDatabaseName(), $this->table()]);
-    }
-
-    private function table(): string
-    {
-        return config()->string('settings.table');
     }
 }

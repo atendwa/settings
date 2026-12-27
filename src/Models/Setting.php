@@ -7,7 +7,7 @@ namespace Atendwa\Settings\Models;
 use Atendwa\Settings\Enums\SettingType;
 use Atendwa\Settings\Events\SettingCreated;
 use Atendwa\Settings\Events\SettingUpdated;
-use Atendwa\Settings\Settings;
+use Atendwa\Settings\Support\SettingRows;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
@@ -31,7 +31,7 @@ use Override;
  * @property Carbon|null $updated_at
  * @property-read mixed $data
  */
-final class Setting extends Model
+class Setting extends Model
 {
     protected $guarded = ['id'];
 
@@ -58,11 +58,31 @@ final class Setting extends Model
 
         $encoded = $this->type->encode($value);
 
-        $this->encrypted_value = $this->is_encrypted && $encoded !== null ? Crypt::encryptString($encoded) : null;
         $this->value = $this->is_encrypted ? null : $encoded;
+        $this->encrypted_value = $this->is_encrypted ? $this->encrypt($encoded) : null;
         $this->save();
 
         return $this;
+    }
+
+    /**
+     * @throws JsonException
+     * @throws ValidationException
+     */
+    public function follow(?SettingType $type, ?string $description): self
+    {
+        $this->description = $description ?? $this->description;
+
+        if (! $type instanceof SettingType || $type === $this->type) {
+            $this->save();
+
+            return $this;
+        }
+
+        $current = $this->type->encode($this->data);
+        $this->type = $type;
+
+        return $this->put($type === SettingType::Array && $current !== null ? json_decode($current, associative: true) ?? $current : $current);
     }
 
     public function label(): string
@@ -70,15 +90,12 @@ final class Setting extends Model
         return Str::ucfirst(Str::replace(['_', '-', '.'], ' ', $this->name));
     }
 
-    public function display(): ?string
+    public function display(): string
     {
-        if ($this->value === null && $this->encrypted_value === null) {
-            return null;
-        }
-
         return match (true) {
-            $this->is_encrypted => 'Hidden',
-            $this->type === SettingType::Boolean => $this->data ? 'On' : 'Off',
+            $this->encrypted_value !== null => 'Hidden',
+            $this->value === null => 'Not set',
+            $this->type === SettingType::Boolean => $this->value === '1' ? 'On' : 'Off',
             default => $this->value,
         };
     }
@@ -86,8 +103,8 @@ final class Setting extends Model
     #[Override]
     protected static function booted(): void
     {
-        self::saved(fn (Setting $setting) => app(Settings::class)->flush());
-        self::deleted(fn (Setting $setting) => app(Settings::class)->flush());
+        static::saved(fn (self $setting) => resolve(SettingRows::class)->forgetEverywhere());
+        static::deleted(fn (self $setting) => resolve(SettingRows::class)->forgetEverywhere());
     }
 
     /**
@@ -102,5 +119,10 @@ final class Setting extends Model
     protected function casts(): array
     {
         return ['is_encrypted' => 'boolean', 'type' => SettingType::class];
+    }
+
+    private function encrypt(?string $value): ?string
+    {
+        return blank($value) ? null : Crypt::encryptString($value);
     }
 }

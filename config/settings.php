@@ -2,7 +2,11 @@
 
 declare(strict_types=1);
 
+use Atendwa\Settings\Models\Setting;
+
 return [
+    'model' => Setting::class,
+
     'table' => env('SETTINGS_TABLE', 'settings'),
 
     'cache' => [

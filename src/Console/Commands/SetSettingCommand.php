@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Atendwa\Settings\Console\Commands;
 
 use Atendwa\Settings\Enums\SettingType;
+use Atendwa\Settings\Facades\Settings;
 use Atendwa\Settings\Models\Setting;
 use Illuminate\Console\Command;
 use Illuminate\Validation\ValidationException;
@@ -23,7 +24,7 @@ final class SetSettingCommand extends Command
     {
         $key = $this->argument('key');
         $key = is_string($key) ? $key : '';
-        $setting = Setting::query()->firstWhere('key', $key);
+        $setting = Settings::query()->firstWhere('key', $key);
 
         if (! $setting instanceof Setting) {
             $this->components->error("There is no setting [{$key}].");

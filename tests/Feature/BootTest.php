@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Atendwa\Settings\Facades\Settings;
+use Atendwa\Settings\Support\SettingRows;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
@@ -15,12 +16,12 @@ it('gives the default to service providers that read a setting before the table 
 it('reports nothing when the table does not exist, inside a transaction or not', function (): void {
     Exceptions::fake();
     Schema::drop('settings');
-    Settings::forgetRows();
+    resolve(SettingRows::class)->forget();
 
     expect(setting('site:name', 'default'))->toBe('default');
 
     DB::transaction(function (): void {
-        Settings::forgetRows();
+        resolve(SettingRows::class)->forget();
         expect(setting('site:name', 'default'))->toBe('default');
     });
 
@@ -41,7 +42,7 @@ it('gives the default and reports the reason when the database cannot be reached
     Exceptions::fake();
     config()->set('database.connections.away', ['driver' => 'sqlite', 'database' => '/nowhere/at-all.sqlite']);
     config()->set('database.default', 'away');
-    Settings::forgetRows();
+    resolve(SettingRows::class)->forget();
 
     expect(setting('site:name', 'default'))->toBe('default')->and(setting('site:name', 'again'))->toBe('again');
 
@@ -52,7 +53,7 @@ it('reads from the database when the cache is broken', function (): void {
     Settings::define('site:name', 'Canteen');
     config()->set('cache.stores.broken', ['driver' => 'database', 'table' => 'no_such_table', 'connection' => null]);
     config()->set('settings.cache.store', 'broken');
-    Settings::forgetRows();
+    resolve(SettingRows::class)->forget();
 
     expect(setting('site:name'))->toBe('Canteen');
 });

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Atendwa\Settings\Console\Commands;
 
+use Atendwa\Settings\Facades\Settings;
 use Atendwa\Settings\Models\Setting;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Builder;
@@ -22,7 +23,7 @@ final class ShowSettingsCommand extends Command
     {
         $group = $this->argument('group');
 
-        $settings = Setting::query()
+        $settings = Settings::query()
             ->when($group, fn (Builder $query): Builder => $query->where('group', $group))
             ->orderBy('key')
             ->get();
@@ -35,7 +36,7 @@ final class ShowSettingsCommand extends Command
 
         $this->table(
             ['Key', 'Type', 'Value'],
-            $settings->map(fn (Setting $setting): array => [$setting->key, $setting->type->value, $setting->display() ?? 'Not set'])->all(),
+            $settings->map(fn (Setting $setting): array => [$setting->key, $setting->type->value, $setting->display()])->all(),
         );
 
         return self::SUCCESS;
