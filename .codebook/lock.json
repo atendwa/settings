@@ -1,0 +1,30 @@
+{
+  "reading": {
+    "src/Support/SettingRows.php#SettingRows.all": {
+      "hash": "87f7836e2424ee23",
+      "code": "    /**\n     * @return array<string, Row>\n     */\n    public function all(): array\n    {\n        if ($this->rows !== null) {\n            return $this->rows;\n        }\n\n        $rows = rescue($this->load(...)) ?? [];\n\n        if ($this->canUseModels()) {\n            $this->rows = $rows;\n        }\n\n        return $rows;\n    }"
+    },
+    "src/Support/SettingRows.php#SettingRows.canUseModels": {
+      "hash": "b611bbbaf57f6da9",
+      "code": "    private function canUseModels(): bool\n    {\n        return Model::getConnectionResolver() === $this->database;\n    }"
+    },
+    "src/Support/SettingRows.php#SettingRows.fetch": {
+      "hash": "40c776c260f153b0",
+      "code": "    /**\n     * @return array<string, Row>|null\n     */\n    private function fetch(): ?array\n    {\n        if (! $this->database->connection()->getSchemaBuilder()->hasTable($this->table())) {\n            return null;\n        }\n\n        $rows = [];\n\n        foreach ($this->query()->get() as $row) {\n            $rows[$this->text($row->key) ?? ''] = [\n                'type' => $this->text($row->type ?? null) ?? SettingType::String->value,\n                'value' => $this->text($row->value),\n                'encrypted_value' => $this->text($row->encrypted_value),\n            ];\n        }\n\n        return $rows;\n    }"
+    }
+  },
+  "traps": {
+    "src/Filament/Support/SettingField.php#SettingField.isTags": {
+      "hash": "34b96d8145e44bb3",
+      "code": "    private static function isTags(Setting $setting): bool\n    {\n        $data = $setting->type === SettingType::Array && ! $setting->is_encrypted ? $setting->data ?? [] : null;\n\n        return is_array($data) && array_is_list($data) && collect($data)->every(fn (mixed $item): bool => is_string($item));\n    }"
+    },
+    "src/Models/Setting.php#Setting.put": {
+      "hash": "e193f7a756426630",
+      "code": "    /**\n     * @throws JsonException\n     * @throws ValidationException\n     */\n    public function put(mixed $value): self\n    {\n        Validator::make(['value' => $value], ['value' => ['nullable', ...$this->type->rules()]])->validate();\n\n        $encoded = $this->type->encode($value);\n\n        $this->value = $this->is_encrypted ? null : $encoded;\n        $this->encrypted_value = $this->is_encrypted ? $this->encrypt($encoded) : null;\n        $this->save();\n\n        return $this;\n    }"
+    },
+    "src/Support/SettingRows.php#SettingRows.load": {
+      "hash": "5a65113ba728d53b",
+      "code": "    /**\n     * @return array<string, Row>|null\n     */\n    private function load(): ?array\n    {\n        $seconds = config()->integer('settings.cache.seconds');\n\n        return $seconds < 1 || ! $this->canUseModels() || $this->database->connection()->transactionLevel() > 0\n            ? $this->fetch()\n            : $this->cached() ?? $this->store($seconds);\n    }"
+    }
+  }
+}

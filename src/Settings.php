@@ -4,147 +4,132 @@ declare(strict_types=1);
 
 namespace Atendwa\Settings;
 
+use Atendwa\Settings\Concerns\ReadsTypedValues;
+use Atendwa\Settings\Enums\SettingType;
+use Atendwa\Settings\Exceptions\InvalidSettingKey;
+use Atendwa\Settings\Exceptions\SettingNotFound;
 use Atendwa\Settings\Models\Setting;
-use Atendwa\Support\Rules\JsonObjectOrArray;
-use Illuminate\Support\Collection;
-use Throwable;
-use Validator;
+use Atendwa\Settings\Support\SettingRows;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use JsonException;
 
-class Settings
+final readonly class Settings
 {
-    /**
-     * @throws Throwable
-     */
-    public function show(string $key): mixed
-    {
-        if (config('settings.block')) {
-            return null;
-        }
+    use ReadsTypedValues;
 
-        return $this->get($key)->getAttribute('data');
+    public function __construct(private SettingRows $rows) {}
+
+    public function get(string $key, mixed $default = null): mixed
+    {
+        $row = $this->rows->all()[$key] ?? null;
+
+        return $row === null ? $default : rescue(
+            fn (): mixed => (SettingType::tryFrom($row['type']) ?? SettingType::String)->decode($row['value'], $row['encrypted_value'])
+        ) ?? $default;
     }
 
-    /**
-     * @return Collection<int, non-empty-array<string, mixed>>
-     *
-     * @throws Throwable
-     */
-    public function group(string $group): Collection
+    public function has(string $key): bool
     {
-        $builder = Setting::query()->where('group', $group);
-
-        throw_if($builder->doesntExist(), 'Setting group:' . $group . ' not found!');
-
-        return $builder->get()->map(fn (Setting $setting) => [
-            $setting->string('key') => $setting->getAttribute('data'),
-        ]);
-    }
-
-    /**
-     * @param  array<string>  $keys
-     *
-     * @return Collection<int, non-empty-array<string, mixed>>
-     *
-     * @throws Throwable
-     */
-    public function fromKeys(array $keys): Collection
-    {
-        $keys = array_unique($keys);
-
-        $column = 'key';
-
-        $settings = Setting::query()->whereIn($column, $keys)->get();
-
-        $missing = collect($keys)->diff(arrayOfStrings($settings->pluck($column)->all()));
-
-        throw_if($missing->isNotEmpty(), 'Settings:' . json_encode($missing) . ' not found');
-
-        return $settings->map(fn (Setting $setting) => [
-            $setting->string($column) => $setting->getAttribute('data'),
-        ]);
-    }
-
-    /**
-     * @param  array<string, mixed>  $attributes
-     *
-     * @throws Throwable
-     */
-    public function create(array $attributes): Setting
-    {
-        $validator = Validator::make($attributes, [
-            'value' => $this->valueRules(asString($attributes['type']), true)['value'],
-            'type' => 'required|string|in:array,boolean,color,date,numeric,string,time',
-            'group' => 'required|max:255|string',
-            'is_encrypted' => 'required|boolean',
-            'name' => 'required|max:255|string',
-        ]);
-
-        throw_if($validator->fails(), validatorErrorString($validator));
-
-        return Setting::query()->create(asMixedArray($validator->validated()));
+        return array_key_exists($key, $this->rows->all());
     }
 
     /**
      * @return array<string, mixed>
      */
-    public function valueRules(string $type, bool $creating = false): array
+    public function group(string $group): array
     {
-        $rules = [
-            'date' => ['required', 'regex:/^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-\d{4}$/', 'date'],
-            'time' => ['required', 'regex:/^(?:[0-2]\d|2[0-9]):[0-5]\d$/'],
-            'color' => ['required', 'string', 'size:7', 'starts_with:#'],
-            'string' => ['required', 'string', 'max:255'],
-            'boolean' => ['required', 'boolean'],
-            'numeric' => ['required', 'numeric'],
-            'integer' => ['required', 'numeric'],
-            'float' => ['required', 'numeric'],
-            'bool' => ['required', 'boolean'],
-        ];
-
-        $rules = match ($creating) {
-            true => array_merge($rules, ['array' => ['required', new JsonObjectOrArray()]]),
-            false => array_merge($rules, ['array' => ['required', 'array']]),
-        };
-
-        return ['value' => $rules[$type]];
+        return collect(array_keys($this->rows->all()))
+            ->filter(fn (string $key): bool => str_starts_with($key, $group . ':'))
+            ->mapWithKeys(fn (string $key): array => [Str::after($key, ':') => $this->get($key)])
+            ->all();
     }
 
     /**
-     * @throws Throwable
+     * @throws JsonException
+     * @throws SettingNotFound
+     * @throws ValidationException
      */
-    public function update(
-        string $key,
-        mixed $value,
-        ?Setting $setting = null
-    ): Setting {
-        if (blank($setting)) {
-            $setting = $this->get($key);
-        }
-
-        $key = [true => 'encrypted_value', false => 'value'][$setting->getAttribute('is_encrypted')];
-
-        $validator = Validator::make([$key => $value], [$key => $this->valueRules($setting->type())['value']]);
-
-        throw_if($validator->fails(), validatorErrorString($validator));
-
-        if (is_array($value) && $setting->getAttribute('is_encrypted')) {
-            $value = json_encode($value);
-        }
-
-        $setting->update([$key => $value]);
-
-        return $setting->refresh();
+    public function set(string $key, mixed $value): Setting
+    {
+        return $this->find($key)->put($value);
     }
 
     /**
-     * @throws Throwable
+     * @throws InvalidSettingKey
+     * @throws JsonException
+     * @throws ValidationException
      */
-    public function get(string $key): Setting
+    public function define(string $key, mixed $value = null, ?SettingType $type = null, ?string $description = null, bool $encrypted = false): Setting
     {
-        $setting = Setting::query()->firstWhere('key', $key);
+        throw_if(preg_match('/^[^:\s]+:[^:\s]+$/', $key) !== 1, InvalidSettingKey::for($key));
 
-        throw_if(! $setting, 'Setting: ' . $key . ' not Found');
+        $type ??= $value === null ? null : SettingType::of($value);
+        $setting = $this->query()->firstWhere('key', $key);
 
-        return $setting;
+        if ($setting instanceof Setting) {
+            return $setting->follow($type, $description);
+        }
+
+        $setting = $this->query()->newModelInstance();
+
+        $setting->forceFill([
+            'type' => $type ?? SettingType::String,
+            'group' => Str::before($key, ':'),
+            'name' => Str::after($key, ':'),
+            'description' => $description,
+            'is_encrypted' => $encrypted,
+            'key' => $key,
+        ]);
+
+        return $setting->put($value);
+    }
+
+    /**
+     * @param  array<string, mixed>  $values
+     *
+     * @throws InvalidSettingKey
+     * @throws JsonException
+     * @throws ValidationException
+     */
+    public function defineGroup(string $group, array $values, bool $encrypted = false): void
+    {
+        foreach ($values as $name => $value) {
+            $this->define("{$group}:{$name}", $value, encrypted: $encrypted);
+        }
+    }
+
+    /**
+     * @throws SettingNotFound
+     */
+    public function delete(string $key): void
+    {
+        $this->find($key)->delete();
+    }
+
+    public function flush(): void
+    {
+        $this->rows->forgetEverywhere();
+    }
+
+    /**
+     * @return Builder<Setting>
+     */
+    public function query(): Builder
+    {
+        $model = config('settings.model');
+
+        return is_string($model) && is_subclass_of($model, Setting::class) ? $model::query() : Setting::query();
+    }
+
+    /**
+     * @throws SettingNotFound
+     */
+    private function find(string $key): Setting
+    {
+        $setting = $this->query()->firstWhere('key', $key);
+
+        return $setting instanceof Setting ? $setting : throw SettingNotFound::for($key);
     }
 }

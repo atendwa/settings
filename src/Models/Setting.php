@@ -4,165 +4,125 @@ declare(strict_types=1);
 
 namespace Atendwa\Settings\Models;
 
+use Atendwa\Settings\Enums\SettingType;
 use Atendwa\Settings\Events\SettingCreated;
 use Atendwa\Settings\Events\SettingUpdated;
-use Filament\Forms\Components\ColorPicker;
-use Filament\Forms\Components\Component;
-use Filament\Forms\Components\DatePicker;
-use Filament\Forms\Components\TagsInput;
-use Filament\Forms\Components\TextInput;
-use Filament\Forms\Components\TimePicker;
-use Filament\Forms\Components\Toggle;
-use Filament\Forms\Form;
-use Filament\Tables\Columns\TextColumn;
+use Atendwa\Settings\Support\SettingRows;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
-use Throwable;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use JsonException;
+use Override;
 
+/**
+ * @property int $id
+ * @property string $group
+ * @property string $name
+ * @property string $key
+ * @property SettingType $type
+ * @property string|null $value
+ * @property string|null $encrypted_value
+ * @property bool $is_encrypted
+ * @property string|null $description
+ * @property Carbon|null $updated_at
+ * @property-read mixed $data
+ */
 class Setting extends Model
 {
     protected $guarded = ['id'];
 
-    /**
-     * @throws Throwable
-     */
-    public function isFalse(): bool
+    protected $hidden = ['value', 'encrypted_value'];
+
+    protected $dispatchesEvents = [
+        'created' => SettingCreated::class,
+        'updated' => SettingUpdated::class,
+    ];
+
+    #[Override]
+    public function getTable(): string
     {
-        return ! $this->isTrue();
+        return config()->string('settings.table');
     }
 
     /**
-     * @throws Throwable
+     * @throws JsonException
+     * @throws ValidationException
      */
-    public function isTrue(): bool
+    public function put(mixed $value): self
     {
-        throw_if(! in_array($this->type(), ['bool', 'boolean']), 'Type is not boolean');
+        Validator::make(['value' => $value], ['value' => ['nullable', ...$this->type->rules()]])->validate();
 
-        return str($this->data)->toBoolean();
-    }
+        $encoded = $this->type->encode($value);
 
-    public static function getColumn(TextColumn $textColumn): TextColumn
-    {
-        return $textColumn
-            ->wrap()->badge(fn (Setting $setting): bool => $setting->useBadge())
-            ->formatStateUsing(function (Setting $setting) {
-                $data = $setting->getAttribute('data');
+        $this->value = $this->is_encrypted ? null : $encoded;
+        $this->encrypted_value = $this->is_encrypted ? $this->encrypt($encoded) : null;
+        $this->save();
 
-                if ($setting->type() === 'array' && is_array($data)) {
-                    return collect($data)->implode(', ');
-                }
-
-                $data = asString($data);
-
-                return match ($setting->type()) {
-                    'bool', 'boolean' => [true => 'True', false => 'False'][$setting->isTrue()],
-                    'date' => Carbon::parse($data)->toFormattedDayDateString(),
-                    'time' => Carbon::parse($data)->toTimeString(),
-                    default => $data,
-                };
-            })->color(function (Setting $setting): ?string {
-                return match ($setting->getAttribute('type')) {
-                    'bool', 'boolean' => [true => 'success', false => 'danger'][$setting->data],
-                    'array' => 'gray',
-                    default => null,
-                };
-            });
+        return $this;
     }
 
     /**
-     * @throws Throwable
+     * @throws JsonException
+     * @throws ValidationException
      */
-    public static function getInput(Form $form): Component
+    public function follow(?SettingType $type, ?string $description): self
     {
-        $model = $form->getModelInstance();
+        $this->description = $description ?? $this->description;
 
-        throw_if(! $model instanceof Setting, 'Model is not an instance of Setting');
+        if (! $type instanceof SettingType || $type === $this->type) {
+            $this->save();
 
-        $input = match ($model->getAttribute('type')) {
-            'array' => TagsInput::make('value')->color('gray')->formatStateUsing(fn () => $model->getAttribute('data')),
-            'time' => TimePicker::make('value')->rules('date_format:H:i:s'),
-            default => TextInput::make('value')->maxValue(255)->string(),
-            'int', 'integer' => TextInput::make('value')->integer(),
-            'date' => DatePicker::make('value')->date(),
-            'bool', 'boolean' => Toggle::make('value'),
-            'color' => ColorPicker::make('value'),
+            return $this;
+        }
+
+        $current = $this->type->encode($this->data);
+        $this->type = $type;
+
+        return $this->put($type === SettingType::Array && $current !== null ? json_decode($current, associative: true) ?? $current : $current);
+    }
+
+    public function label(): string
+    {
+        return Str::ucfirst(Str::replace(['_', '-', '.'], ' ', $this->name));
+    }
+
+    public function display(): string
+    {
+        return match (true) {
+            $this->encrypted_value !== null => 'Hidden',
+            $this->value === null => 'Not set',
+            $this->type === SettingType::Boolean => $this->value === '1' ? 'On' : 'Off',
+            default => $this->value,
         };
-
-        return $input->required();
     }
 
-    public function useBadge(): bool
-    {
-        return str($this->type())->is(['bool', 'boolean']);
-    }
-
-    public function string(string $attribute): string
-    {
-        return asString($this->getAttribute($attribute));
-    }
-
-    public function type(): string
-    {
-        return $this->string('type');
-    }
-
+    #[Override]
     protected static function booted(): void
     {
-        parent::created(fn (Setting $setting) => event(new SettingCreated($setting)));
-        parent::updated(fn (Setting $setting) => event(new SettingUpdated($setting)));
-
-        parent::creating(fn (Setting $setting) => $setting->determineColumn());
-        parent::updating(fn (Setting $setting) => $setting->determineColumn());
+        static::saved(fn (self $setting) => resolve(SettingRows::class)->forgetEverywhere());
+        static::deleted(fn (self $setting) => resolve(SettingRows::class)->forgetEverywhere());
     }
 
     /**
-     * @return Attribute<string, mixed>
+     * @return Attribute<mixed, never>
      */
     protected function data(): Attribute
     {
-        $data = asString($this->getAttribute('value') ?? $this->getAttribute('encrypted_value'));
-
-        $data = match ($this->type()) {
-            'int', 'integer' => [true => floatval($data), false => $data][is_numeric($data)],
-            'array' => json_decode($data, true),
-            'bool', 'boolean' => boolval($data),
-            default => $data,
-        };
-
-        return Attribute::make(get: fn (): mixed => $data);
+        return Attribute::get(fn (): mixed => $this->type->decode($this->value, $this->encrypted_value))->withoutObjectCaching();
     }
 
-    /**
-     * @return array<string, string>
-     */
+    #[Override]
     protected function casts(): array
     {
-        return [
-            'encrypted_value' => 'encrypted',
-            'is_encrypted' => 'boolean',
-            'group' => 'string',
-            'name' => 'string',
-            'type' => 'string',
-            'key' => 'string',
-        ];
+        return ['is_encrypted' => 'boolean', 'type' => SettingType::class];
     }
 
-    private function determineColumn(): void
+    private function encrypt(?string $value): ?string
     {
-        $this->setAttribute('key', $this->string('group') . ':' . $this->string('name'));
-
-        $data = $this->getAttribute('value') ?? $this->getAttribute('encrypted_value');
-        $isEncrypted = $this->getAttribute('is_encrypted') ?? false;
-
-        if ($this->type() === 'array') {
-            $data = json_encode($data);
-        }
-
-        $value = [true => $data, false => null];
-
-        $this->setAttribute('encrypted_value', $value[$isEncrypted]);
-        $this->setAttribute('value', $value[! $isEncrypted]);
-        $this->setAttribute('is_encrypted', $isEncrypted);
+        return blank($value) ? null : Crypt::encryptString($value);
     }
 }
