@@ -2,14 +2,27 @@
 
 declare(strict_types=1);
 
+use Atendwa\Settings\Models\Setting;
+
 return [
-    'resource' => [
-        'cluster' => null,
-        'icon' => 'heroicon-o-cog',
-        'active_icon' => 'heroicon-s-cog',
-        'group' => null,
-        'sort' => 0,
-        'record_title_attribute' => 'key',
+    'model' => Setting::class,
+
+    'table' => env('SETTINGS_TABLE', 'settings'),
+
+    'cache' => [
+        'store' => env('SETTINGS_CACHE_STORE'),
+        'seconds' => (int) env('SETTINGS_CACHE_SECONDS', 3600),
     ],
-    'block' => env('SETTINGS_BLOCK', false),
+
+    'page' => [
+        'navigation' => true,
+        'cluster' => null,
+        'group' => null,
+        'parent_item' => null,
+        'sort' => null,
+        'label' => null,
+        'icon' => 'heroicon-o-cog-6-tooth',
+        'active_icon' => null,
+        'slug' => null,
+    ],
 ];

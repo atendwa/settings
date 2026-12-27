@@ -1,0 +1,26 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Atendwa\Settings\Tests\Fixtures;
+
+use Atendwa\Settings\SettingsPlugin;
+use Filament\Panel;
+use Filament\PanelProvider;
+use Illuminate\Session\Middleware\StartSession;
+use Illuminate\View\Middleware\ShareErrorsFromSession;
+use Override;
+
+final class TestPanel extends PanelProvider
+{
+    #[Override]
+    public function panel(Panel $panel): Panel
+    {
+        return $panel
+            ->middleware([StartSession::class, ShareErrorsFromSession::class])
+            ->plugin(SettingsPlugin::make())
+            ->path('admin')
+            ->id('admin')
+            ->default();
+    }
+}

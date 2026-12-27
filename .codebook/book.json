@@ -1,0 +1,37 @@
+{
+  "title": "Settings",
+  "slug": "settings",
+  "mode": "documentation",
+  "type": "package",
+  "public": true,
+  "summary": "How a setting is read and kept, and what to know before you change that.",
+  "color": "teal",
+  "source": [
+    "src",
+    "config",
+    "database",
+    "tests",
+    "composer.json",
+    "README.md"
+  ],
+  "reader_knows": [
+    "laravel",
+    "filament"
+  ],
+  "parts": [
+    {
+      "title": "Start here",
+      "chapters": [
+        "what-it-is",
+        "reading"
+      ]
+    },
+    {
+      "title": "Before you change something",
+      "chapters": [
+        "traps",
+        "releasing"
+      ]
+    }
+  ]
+}

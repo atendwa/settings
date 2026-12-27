@@ -4,51 +4,44 @@ declare(strict_types=1);
 
 namespace Atendwa\Settings\Providers;
 
-use Atendwa\Settings\Console\Commands\CreateSetting;
-use Atendwa\Settings\Console\Commands\InstallSettings;
-use Atendwa\Settings\Console\Commands\ShowSetting;
-use Atendwa\Settings\Console\Commands\ShowSettingGroup;
-use Atendwa\Settings\Console\Commands\UpdateSetting;
-use Atendwa\Settings\Models\Setting;
-use Atendwa\Settings\Policies\SettingPolicy;
-use Atendwa\Settings\Settings;
-use Illuminate\Support\Facades\Gate;
+use Atendwa\Settings\Console\Commands\SetSettingCommand;
+use Atendwa\Settings\Console\Commands\ShowSettingsCommand;
+use Atendwa\Settings\Support\SettingRows;
+use Illuminate\Contracts\Auth\Access\Gate;
+use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Database\Events\MigrationsEnded;
+use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Support\ServiceProvider;
+use Override;
 
-class SettingsServiceProvider extends ServiceProvider
+final class SettingsServiceProvider extends ServiceProvider
 {
+    #[Override]
     public function register(): void
     {
         $this->mergeConfigFrom(__DIR__ . '/../../config/settings.php', 'settings');
 
-        $this->app->singleton('atendwa-settings', fn (): Settings => new Settings);
-
-        Gate::policy(Setting::class, SettingPolicy::class);
+        $this->app->scoped(SettingRows::class);
     }
 
-    public function boot(): void
+    public function boot(Dispatcher $events, Gate $gate): void
     {
         $this->loadMigrationsFrom(__DIR__ . '/../../database/migrations');
 
-        if ($this->app->runningInConsole()) {
-            $this->commands([
-                CreateSetting::class, ShowSetting::class, InstallSettings::class,
-                ShowSettingGroup::class, UpdateSetting::class,
-            ]);
+        $gate->define('manageSettings', fn (mixed $user = null): bool => $this->app->isLocal());
 
-            $this->publishes(
-                [
-                    __DIR__ . '/../../database/migrations' => database_path('migrations'),
-                ],
-                'migrations'
-            );
+        $events->listen(MigrationsEnded::class, fn () => $this->app->make(SettingRows::class)->forgetEverywhere());
+        $events->listen(TransactionRolledBack::class, fn () => $this->app->make(SettingRows::class)->forget());
 
-            $this->publishes(
-                [
-                    __DIR__ . '/../../config/settings.php' => config_path('settings.php'),
-                ],
-                'config'
-            );
-        }
+        when($this->app->runningInConsole(), $this->registerForConsole(...));
+    }
+
+    private function registerForConsole(): void
+    {
+        $this->publishes([
+            __DIR__ . '/../../config/settings.php' => $this->app->configPath('settings.php'),
+        ], 'settings-config');
+
+        $this->commands([ShowSettingsCommand::class, SetSettingCommand::class]);
     }
 }
