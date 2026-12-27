@@ -4,20 +4,22 @@ declare(strict_types=1);
 
 namespace Atendwa\Settings\Attributes;
 
+use Atendwa\Settings\Settings;
 use Attribute;
+use Illuminate\Contracts\Container\BindingResolutionException;
+use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Container\ContextualAttribute;
-use Throwable;
 
 #[Attribute(Attribute::TARGET_PARAMETER)]
-readonly class Setting implements ContextualAttribute
+final readonly class Setting implements ContextualAttribute
 {
     public function __construct(public string $key, public mixed $default = null) {}
 
     /**
-     * @throws Throwable
+     * @throws BindingResolutionException
      */
-    public static function resolve(self $attribute): mixed
+    public static function resolve(self $attribute, Container $container): mixed
     {
-        return setting($attribute->key) ?? $attribute->default;
+        return $container->make(Settings::class)->get($attribute->key, $attribute->default);
     }
 }

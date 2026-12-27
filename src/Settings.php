@@ -4,147 +4,214 @@ declare(strict_types=1);
 
 namespace Atendwa\Settings;
 
+use Atendwa\Settings\Enums\SettingType;
+use Atendwa\Settings\Exceptions\InvalidSettingKey;
+use Atendwa\Settings\Exceptions\SettingNotFound;
 use Atendwa\Settings\Models\Setting;
-use Atendwa\Support\Rules\JsonObjectOrArray;
-use Illuminate\Support\Collection;
+use Illuminate\Cache\CacheManager;
+use Illuminate\Contracts\Cache\Repository;
+use Illuminate\Contracts\Container\BindingResolutionException;
+use Illuminate\Contracts\Container\Container;
+use Illuminate\Database\Connection;
+use Illuminate\Database\DatabaseManager;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use JsonException;
 use Throwable;
-use Validator;
 
-class Settings
+final class Settings
 {
     /**
-     * @throws Throwable
+     * @var array<string, array{type: string, value: string|null, encrypted_value: string|null}>|null
      */
-    public function show(string $key): mixed
-    {
-        if (config('settings.block')) {
-            return null;
-        }
+    private ?array $rows = null;
 
-        return $this->get($key)->getAttribute('data');
+    public function __construct(private readonly DatabaseManager $database, private readonly Container $container) {}
+
+    public function get(string $key, mixed $default = null): mixed
+    {
+        $row = $this->rows()[$key] ?? null;
+
+        return $row === null ? $default : rescue(fn (): mixed => $this->type($row['type'])->decode($row['value'], $row['encrypted_value'])) ?? $default;
     }
 
-    /**
-     * @return Collection<int, non-empty-array<string, mixed>>
-     *
-     * @throws Throwable
-     */
-    public function group(string $group): Collection
+    public function has(string $key): bool
     {
-        $builder = Setting::query()->where('group', $group);
-
-        throw_if($builder->doesntExist(), 'Setting group:' . $group . ' not found!');
-
-        return $builder->get()->map(fn (Setting $setting) => [
-            $setting->string('key') => $setting->getAttribute('data'),
-        ]);
-    }
-
-    /**
-     * @param  array<string>  $keys
-     *
-     * @return Collection<int, non-empty-array<string, mixed>>
-     *
-     * @throws Throwable
-     */
-    public function fromKeys(array $keys): Collection
-    {
-        $keys = array_unique($keys);
-
-        $column = 'key';
-
-        $settings = Setting::query()->whereIn($column, $keys)->get();
-
-        $missing = collect($keys)->diff(arrayOfStrings($settings->pluck($column)->all()));
-
-        throw_if($missing->isNotEmpty(), 'Settings:' . json_encode($missing) . ' not found');
-
-        return $settings->map(fn (Setting $setting) => [
-            $setting->string($column) => $setting->getAttribute('data'),
-        ]);
-    }
-
-    /**
-     * @param  array<string, mixed>  $attributes
-     *
-     * @throws Throwable
-     */
-    public function create(array $attributes): Setting
-    {
-        $validator = Validator::make($attributes, [
-            'value' => $this->valueRules(asString($attributes['type']), true)['value'],
-            'type' => 'required|string|in:array,boolean,color,date,numeric,string,time',
-            'group' => 'required|max:255|string',
-            'is_encrypted' => 'required|boolean',
-            'name' => 'required|max:255|string',
-        ]);
-
-        throw_if($validator->fails(), validatorErrorString($validator));
-
-        return Setting::query()->create(asMixedArray($validator->validated()));
+        return array_key_exists($key, $this->rows());
     }
 
     /**
      * @return array<string, mixed>
      */
-    public function valueRules(string $type, bool $creating = false): array
+    public function group(string $group): array
     {
-        $rules = [
-            'date' => ['required', 'regex:/^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-\d{4}$/', 'date'],
-            'time' => ['required', 'regex:/^(?:[0-2]\d|2[0-9]):[0-5]\d$/'],
-            'color' => ['required', 'string', 'size:7', 'starts_with:#'],
-            'string' => ['required', 'string', 'max:255'],
-            'boolean' => ['required', 'boolean'],
-            'numeric' => ['required', 'numeric'],
-            'integer' => ['required', 'numeric'],
-            'float' => ['required', 'numeric'],
-            'bool' => ['required', 'boolean'],
-        ];
-
-        $rules = match ($creating) {
-            true => array_merge($rules, ['array' => ['required', new JsonObjectOrArray]]),
-            false => array_merge($rules, ['array' => ['required', 'array']]),
-        };
-
-        return ['value' => $rules[$type]];
+        return collect(array_keys($this->rows()))
+            ->filter(fn (string $key): bool => str_starts_with($key, $group . ':'))
+            ->mapWithKeys(fn (string $key): array => [Str::after($key, ':') => $this->get($key)])
+            ->all();
     }
 
     /**
-     * @throws Throwable
+     * @throws JsonException
+     * @throws SettingNotFound
+     * @throws ValidationException
      */
-    public function update(
-        string $key,
-        mixed $value,
-        ?Setting $setting = null
-    ): Setting {
-        if (blank($setting)) {
-            $setting = $this->get($key);
-        }
-
-        $key = [true => 'encrypted_value', false => 'value'][$setting->getAttribute('is_encrypted')];
-
-        $validator = Validator::make([$key => $value], [$key => $this->valueRules($setting->type())['value']]);
-
-        throw_if($validator->fails(), validatorErrorString($validator));
-
-        if (is_array($value) && $setting->getAttribute('is_encrypted')) {
-            $value = json_encode($value);
-        }
-
-        $setting->update([$key => $value]);
-
-        return $setting->refresh();
+    public function set(string $key, mixed $value): Setting
+    {
+        return $this->find($key)->put($value);
     }
 
     /**
-     * @throws Throwable
+     * @throws InvalidSettingKey
+     * @throws JsonException
+     * @throws ValidationException
      */
-    public function get(string $key): Setting
+    public function define(string $key, mixed $value = null, ?SettingType $type = null, ?string $description = null, bool $encrypted = false): Setting
+    {
+        throw_if(preg_match('/^[^:\s]+:[^:\s]+$/', $key) !== 1, InvalidSettingKey::for($key));
+
+        $setting = Setting::query()->firstWhere('key', $key);
+
+        if ($setting instanceof Setting) {
+            return $setting;
+        }
+
+        $setting = new Setting([
+            'type' => $type ?? SettingType::of($value),
+            'group' => Str::before($key, ':'),
+            'name' => Str::after($key, ':'),
+            'description' => $description,
+            'is_encrypted' => $encrypted,
+            'key' => $key,
+        ]);
+
+        return $setting->put($value);
+    }
+
+    /**
+     * @throws SettingNotFound
+     */
+    public function delete(string $key): void
+    {
+        $this->find($key)->delete();
+    }
+
+    public function flush(): void
+    {
+        $this->forgetRows();
+
+        $this->connection()->afterCommit(fn (): mixed => rescue(fn (): bool => $this->cache()->forget($this->cacheKey())));
+    }
+
+    public function forgetRows(): void
+    {
+        $this->rows = null;
+    }
+
+    /**
+     * @throws SettingNotFound
+     */
+    private function find(string $key): Setting
     {
         $setting = Setting::query()->firstWhere('key', $key);
 
-        throw_if(! $setting, 'Setting: ' . $key . ' not Found');
+        return $setting instanceof Setting ? $setting : throw SettingNotFound::for($key);
+    }
 
-        return $setting;
+    /**
+     * @return array<string, array{type: string, value: string|null, encrypted_value: string|null}>
+     */
+    private function rows(): array
+    {
+        return $this->rows ??= rescue($this->load(...)) ?? [];
+    }
+
+    /**
+     * @return array<string, array{type: string, value: string|null, encrypted_value: string|null}>|null
+     */
+    private function load(): ?array
+    {
+        $seconds = config()->integer('settings.cache.seconds');
+
+        if ($seconds < 1 || $this->connection()->transactionLevel() > 0) {
+            return $this->fetch();
+        }
+
+        try {
+            $cached = $this->cache()->get($this->cacheKey());
+        } catch (Throwable) {
+            return $this->fetch();
+        }
+
+        if (is_array($cached)) {
+            /** @var array<string, array{type: string, value: string|null, encrypted_value: string|null}> $cached */
+            return $cached;
+        }
+
+        $rows = $this->fetch();
+
+        when($rows !== null, fn (): mixed => rescue(fn (): bool => $this->cache()->put($this->cacheKey(), $rows, $seconds)));
+
+        return $rows;
+    }
+
+    /**
+     * @return array<string, array{type: string, value: string|null, encrypted_value: string|null}>|null
+     */
+    private function fetch(): ?array
+    {
+        $connection = $this->connection();
+        $table = $this->table();
+
+        if (! $connection->getSchemaBuilder()->hasTable($table)) {
+            return null;
+        }
+
+        $rows = [];
+
+        foreach ($connection->table($table)->get() as $row) {
+            $rows[$this->text($row->key) ?? ''] = [
+                'type' => $this->text($row->type ?? null) ?? SettingType::String->value,
+                'value' => $this->text($row->value),
+                'encrypted_value' => $this->text($row->encrypted_value),
+            ];
+        }
+
+        return $rows;
+    }
+
+    private function text(mixed $value): ?string
+    {
+        return is_scalar($value) ? (string) $value : null;
+    }
+
+    private function type(string $type): SettingType
+    {
+        return SettingType::tryFrom($type) ?? SettingType::String;
+    }
+
+    private function connection(): Connection
+    {
+        return $this->database->connection();
+    }
+
+    /**
+     * @throws BindingResolutionException
+     */
+    private function cache(): Repository
+    {
+        $store = config('settings.cache.store');
+
+        return $this->container->make(CacheManager::class)->store(is_string($store) ? $store : null);
+    }
+
+    private function cacheKey(): string
+    {
+        return implode(':', ['atendwa-settings', $this->connection()->getDatabaseName(), $this->table()]);
+    }
+
+    private function table(): string
+    {
+        return config()->string('settings.table');
     }
 }
