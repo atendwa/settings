@@ -13,6 +13,10 @@
         "filament-plugin"
     ],
     "homepage": "https://github.com/atendwa/settings",
+    "support": {
+        "issues": "https://github.com/atendwa/settings/issues",
+        "source": "https://github.com/atendwa/settings"
+    },
     "license": "MIT",
     "authors": [
         {

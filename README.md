@@ -15,6 +15,12 @@ With a page for Filament.
 setting('sync:time', '22:00');
 ```
 
+<img class="filament-hidden" src="https://raw.githubusercontent.com/atendwa/settings/develop/art/cover.jpg" alt="Settings for Laravel and Filament">
+
+![The settings by group](https://raw.githubusercontent.com/atendwa/settings/develop/art/settings.jpg)
+
+![Changing a colour](https://raw.githubusercontent.com/atendwa/settings/develop/art/change.jpg)
+
 ## Requirements
 
 - PHP 8.3 or newer
